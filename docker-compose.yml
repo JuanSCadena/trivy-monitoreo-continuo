@@ -1,0 +1,24 @@
+# Contenedores del proyecto que se monitorean con Trivy
+services:
+  web:
+    image: nginx:1.30.8-alpine
+    container_name: tienda-web
+    ports:
+      - "8080:80"
+    volumes:
+      - ./web:/usr/share/nginx/html:ro
+    depends_on:
+      - cache
+      - db
+
+  cache:
+    image: redis:8.4.9-alpine
+    container_name: tienda-cache
+
+  db:
+    image: postgres:18.7-alpine
+    container_name: tienda-db
+    environment:
+      POSTGRES_DB: tienda
+      POSTGRES_USER: tienda
+      POSTGRES_PASSWORD: tienda-lab   # solo laboratorio

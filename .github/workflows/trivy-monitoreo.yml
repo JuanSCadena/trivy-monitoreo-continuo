@@ -1,0 +1,79 @@
+name: Monitoreo continuo con Trivy
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "0 11 * * *"   # todos los días 06:00 hora de Ecuador
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  security-events: write   # subir resultados SARIF a la pestaña Security
+  issues: write            # abrir una alerta cuando hay CRITICAL
+
+jobs:
+  monitoreo:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Descargar el código
+        uses: actions/checkout@v7
+
+      - name: Levantar los contenedores del proyecto
+        run: |
+          docker compose up -d
+          sleep 10
+          docker ps --format 'table {{.Names}}\t{{.Image}}\t{{.Status}}'
+
+      - name: Instalar Trivy
+        uses: aquasecurity/setup-trivy@v0.3.1
+        with:
+          version: latest
+          cache: true
+
+      - name: Escanear los contenedores en ejecución
+        run: |
+          ./scripts/monitorear.sh reportes
+          cat reportes/resumen.md >> "$GITHUB_STEP_SUMMARY"
+          cat reportes/estado.env >> "$GITHUB_ENV"
+
+      - name: Subir resultados a GitHub Security (web)
+        if: always()
+        uses: github/codeql-action/upload-sarif@v4
+        with:
+          sarif_file: reportes/tienda-web.sarif
+          category: trivy-tienda-web
+      - name: Subir resultados a GitHub Security (cache)
+        if: always()
+        uses: github/codeql-action/upload-sarif@v4
+        with:
+          sarif_file: reportes/tienda-cache.sarif
+          category: trivy-tienda-cache
+      - name: Subir resultados a GitHub Security (db)
+        if: always()
+        uses: github/codeql-action/upload-sarif@v4
+        with:
+          sarif_file: reportes/tienda-db.sarif
+          category: trivy-tienda-db
+
+      - name: Guardar reportes como artefacto
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: reportes-trivy-${{ github.run_number }}
+          path: reportes/
+          retention-days: 30
+
+      - name: Abrir alerta si hay vulnerabilidades CRITICAL
+        if: env.TOTAL_CRITICAL != '0' && github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh issue create \
+            --title "Trivy: ${TOTAL_CRITICAL} vulnerabilidades CRITICAL ($(date -u +%F))" \
+            --body-file reportes/resumen.md
+
+      - name: Apagar los contenedores
+        if: always()
+        run: docker compose down
